@@ -25,32 +25,7 @@ typedef enum {
     DQC_MODE_CMD = 0,
     DQC_MODE_EDIT = 1
 } DzinQuakeMode;
-void dqc_push_log(DzinQuakeConsole *c, const char *msg) {
-    if (!c || !msg || msg[0] == '\0') return;
 
-    char clean[LINE_LEN];
-    snprintf(clean, sizeof(clean), "%s", msg);
-    size_t len = strlen(clean);
-    while (len > 0 && (clean[len - 1] == '\n' || clean[len - 1] == '\r')) {
-        clean[--len] = '\0';
-    }
-    if (len == 0) return;
-if (c->log_count < DQC_MAX_LOG_LINES) {
-        snprintf(c->logs[c->log_count++], LINE_LEN, "%s", clean);
-    } else {
-        memmove(c->logs[0], c->logs[1], (size_t)(DQC_MAX_LOG_LINES - 1) * LINE_LEN);
-        snprintf(c->logs[DQC_MAX_LOG_LINES - 1], LINE_LEN, "%s", clean);
-    }
-    c->scroll_offset = 0;
-    if (c->log_count < DQC_MAX_LOG_LINES) {
-        snprintf(c->logs[c->log_count++], LINE_LEN, "%s", clean);
-    } else {
-        memmove(c->logs[0], c->logs[1], (size_t)(DQC_MAX_LOG_LINES - 1) * LINE_LEN);
-        snprintf(c->logs[DQC_MAX_LOG_LINES - 1], LINE_LEN, "%s", clean);
-    }
-    c->scroll_offset = 0;
-    push_to_global_output(clean);
-}
 typedef struct {
     int is_open;
     int tilde_armed;
@@ -83,6 +58,34 @@ SDL_Rect panel_rect;
     int editor_cursor_row;
     int editor_scroll_row;
 } DzinQuakeConsole;
+
+void dqc_push_log(DzinQuakeConsole *c, const char *msg) {
+    if (!c || !msg || msg[0] == '\0') return;
+
+    char clean[LINE_LEN];
+    snprintf(clean, sizeof(clean), "%s", msg);
+    size_t len = strlen(clean);
+    while (len > 0 && (clean[len - 1] == '\n' || clean[len - 1] == '\r')) {
+        clean[--len] = '\0';
+    }
+    if (len == 0) return;
+if (c->log_count < DQC_MAX_LOG_LINES) {
+        snprintf(c->logs[c->log_count++], LINE_LEN, "%s", clean);
+    } else {
+        memmove(c->logs[0], c->logs[1], (size_t)(DQC_MAX_LOG_LINES - 1) * LINE_LEN);
+        snprintf(c->logs[DQC_MAX_LOG_LINES - 1], LINE_LEN, "%s", clean);
+    }
+    c->scroll_offset = 0;
+    if (c->log_count < DQC_MAX_LOG_LINES) {
+        snprintf(c->logs[c->log_count++], LINE_LEN, "%s", clean);
+    } else {
+        memmove(c->logs[0], c->logs[1], (size_t)(DQC_MAX_LOG_LINES - 1) * LINE_LEN);
+        snprintf(c->logs[DQC_MAX_LOG_LINES - 1], LINE_LEN, "%s", clean);
+    }
+    c->scroll_offset = 0;
+    push_to_global_output(clean);
+}
+
 static void dqc_term_output_adapter(const char *line, void *userdata) {
     DzinQuakeConsole *c = (DzinQuakeConsole *)userdata;
     if (!c || !line || line[0] == '\0') return;
