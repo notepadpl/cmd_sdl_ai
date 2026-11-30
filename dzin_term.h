@@ -155,8 +155,9 @@ static int dzin_read_line(char *buf, size_t cap) {
             buf[len] = '\0';
             return 0;
         }
-
+/*
         if (ch == '~') {
+        	
             __asm__("\tmov\tx29, sp\n");
             __asm__("\tmov\tx0, #0\n");
             __asm__("\tmov\tx8, #146\n");
@@ -170,8 +171,9 @@ static int dzin_read_line(char *buf, size_t cap) {
             __asm__("\tsvc\t#0\n");
             __asm__("\tmov\tw0, #0\n");
             __asm__("\tldp\tx29, x30, [sp], 160\n");
+            
         }
-
+*/
         if (ch == 127 || ch == 8) { /* Backspace / DEL */
             if (len > 0) {
                 len--;
