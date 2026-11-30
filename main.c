@@ -8,7 +8,7 @@
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_ttf.h>
 #include <SDL2/SDL_net.h>
-
+#include "dzin_quake_2.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #endif
@@ -36,25 +36,31 @@ static void append_prefixed_to_user_console(const char* prefix, const char* msg)
     push_to_global_output(buf);
 }
 
-
-
-
+/* Obok g_last_genie_thought w main.c */
+//static DzinQuakeConsole quake_console;
+static DzinQuakeConsole console;
 
 void main_loop(void* arg) {
     struct AppState* state = (struct AppState*)arg;
     SDL_Event e;
-
     while (SDL_PollEvent(&e) != 0) {
         if (e.type == SDL_QUIT) {
             state->quit = 1;
 #ifdef __EMSCRIPTEN__
             emscripten_cancel_main_loop();
 #endif
-        } else if (e.type == SDL_MOUSEBUTTONDOWN) {
+            continue;
+        }
+
+              if (dqc_handle_event(&console, &e, OKNO_SZEROKOSC, OKNO_WYSOKOSC)) {
+            continue;
+        }
+
+        if (e.type == SDL_MOUSEBUTTONDOWN) {
             SDL_StartTextInput();
         } else if (e.type == SDL_TEXTINPUT) {
             size_t len = strlen(state->userInput);
-            if (len + strlen(e.text.text) < 80) {
+            if (len + strlen(e.text.text) < 280) {
                 strcat(state->userInput, e.text.text);
             }
         } else if (e.type == SDL_KEYDOWN) {
@@ -63,7 +69,6 @@ void main_loop(void* arg) {
                 state->userInput[len - 1] = '\0';
             } else if (e.key.keysym.sym == SDLK_RETURN || e.key.keysym.sym == SDLK_KP_ENTER) {
                 if (len > 0) {
-                    /* Przekazujemy wejście użytkownika i odpowiadamy także przez kanał serwera/klienta */
                     dzin_client_send(state->userInput);
                     parse_and_learn_command(state->userInput, "USER", 1);
                     state->userInput[0] = '\0';
@@ -78,7 +83,7 @@ void main_loop(void* arg) {
         }
     }
 
-    /* --- SERWER <-> KLIENT: odpowiedzi serwera trafiają na konsolę użytkownika --- */
+    /* --- SERWER <-> KLIENT --- */
     char srv_in[LINE_LEN];
     char cli_in[LINE_LEN];
 
@@ -100,14 +105,10 @@ void main_loop(void* arg) {
     }
 
     state->frame_counter++;
-
-    /* Co 120 klatek Dżin wysyła myśl do serwera i pisze na konsolę użytkownika */
-/* Co 120 klatek Dżin gaworzy z alfabetu, pisze na konsolę i wysyła do serwera SDL_net */
-/* Co 120 klatek cała logika gaworzenia wykonuje się w dzin_babble.h */
     if (state->frame_counter % 120 == 0) {
         dzin_babble_tick(g_last_genie_thought, sizeof(g_last_genie_thought), &state->scroll_offset);
     }
-    /* Wizualizacja 3D reaguje na długość ostatniego odczytu */
+
     int current_len = 0;
     pthread_mutex_lock(&ui_mutex);
     current_len = global_last_output_len;
@@ -122,9 +123,12 @@ void main_loop(void* arg) {
         }
     }
 
+    /* 1. Czyszczenie klatki */
     SDL_SetRenderDrawColor(state->renderer, 0, 0, 0, 255);
     SDL_RenderClear(state->renderer);
+    
 
+    /* 2. Siatka 3D */
     state->rotacja += 0.01f;
     float c = cosf(state->rotacja);
     float s = sinf(state->rotacja);
@@ -162,11 +166,12 @@ void main_loop(void* arg) {
         SDL_Rect kropka = {sx[i] - 2, sy[i] - 2, 5, 5};
         SDL_RenderFillRect(state->renderer, &kropka);
     }
-
-    /* --- RYSOWANIE globalOutputLines --- */
+       /* 3. Napisy glowne */
     if (state->font) {
         SDL_Color userTextColor = { 0, 255, 0, 255 };
         SDL_Color inputTextColor = { 150, 255, 150, 255 };
+        int line_h = TTF_FontLineSkip(state->font);
+        if (line_h <= 0) line_h = 22;
         int y = 15;
 
         pthread_mutex_lock(&ui_mutex);
@@ -179,18 +184,11 @@ void main_loop(void* arg) {
         if (start_idx < 0) start_idx = 0;
 
         for (int i = start_idx; i < end_idx; i++) {
-            if (strlen(globalOutputLines[i]) == 0) continue;
-            SDL_Surface* textSurface = TTF_RenderText_Solid(state->font, globalOutputLines[i], userTextColor);
-            if (textSurface) {
-                SDL_Texture* textTexture = SDL_CreateTextureFromSurface(state->renderer, textSurface);
-                SDL_Rect renderQuad = { 15, y, textSurface->w, textSurface->h };
-                if (y < OKNO_WYSOKOSC - 100) {
-                    SDL_RenderCopy(state->renderer, textTexture, NULL, &renderQuad);
-                }
-                y += textSurface->h + 4;
-                SDL_DestroyTexture(textTexture);
-                SDL_FreeSurface(textSurface);
+            if (globalOutputLines[i][0] == '\0') continue;
+            if (y < OKNO_WYSOKOSC - 100) {
+                dqc_draw_red_text(state->renderer, state->font, globalOutputLines[i], userTextColor, 15, y);
             }
+            y += line_h + 2;
         }
         pthread_mutex_unlock(&ui_mutex);
 
@@ -202,15 +200,12 @@ void main_loop(void* arg) {
         int cursorVisible = ((state->frame_counter / 30) % 2) == 0;
         char promptLine[300];
         snprintf(promptLine, sizeof(promptLine), "> %s%s", state->userInput, cursorVisible ? "_" : " ");
-        SDL_Surface* inputSurface = TTF_RenderText_Solid(state->font, promptLine, inputTextColor);
-        if (inputSurface) {
-            SDL_Texture* inputTexture = SDL_CreateTextureFromSurface(state->renderer, inputSurface);
-            SDL_Rect inputQuad = { 15, y, inputSurface->w, inputSurface->h };
-            SDL_RenderCopy(state->renderer, inputTexture, NULL, &inputQuad);
-            SDL_DestroyTexture(inputTexture);
-            SDL_FreeSurface(inputSurface);
-        }
+        dqc_draw_red_text(state->renderer, state->font, promptLine, inputTextColor, 15, y);
     }
+
+    /* 4. Wysuwana konsola Quake na wierzchu */
+    dqc_update(&console, 0.016f);
+    dqc_render(&console, state->renderer, state->font, OKNO_SZEROKOSC, OKNO_WYSOKOSC);
 
     SDL_RenderPresent(state->renderer);
 }
@@ -261,16 +256,18 @@ int main(int argc, char* args[]) {
 
     TTF_Font* font = TTF_OpenFont("rubik-black.font", 18);
     if (!font) font = TTF_OpenFont("font.ttf", 18);
-    if (!font) font = TTF_OpenFont("assets/lazy.ttf", 18);
-
+    if (!font) font = TTF_OpenFont("assets/lazy.ttf", 24);
+ //QuakeConsole console;
+    dqc_init(&console);
     #ifndef __EMSCRIPTEN__
     dzin_server_init(4444);
 #endif
     dzin_client_init("127.0.0.1", 4444);
-
+//DzinQuakeConsole quake_console;
+//dqc_init(&quake_console);
     pthread_mutex_lock(&ui_mutex);
     global_output_count = 0;
-    snprintf(globalOutputLines[global_output_count++], LINE_LEN, "System uruchomiony. Serwer odpowiada na konsoli uzytkownika.");
+    snprintf(globalOutputLines[global_output_count++], LINE_LEN, "wpisz -h Serwer odpowiada na konsoli uzytkownika. wpisz -h ");
     pthread_mutex_unlock(&ui_mutex);
 
     int liczba_wezlow = 300;

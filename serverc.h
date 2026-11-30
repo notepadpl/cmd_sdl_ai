@@ -219,8 +219,7 @@ static void dzin_free_onnx_matrix(void) {
     if (argc == 2) {
         port = atoi(argv[1]);
     }
-dzin_free_onnx_matrix();
-    load_onnx_matrix("network_anomaly.onnx");
+    load_onnx_matrix("assets/network_anomaly.onnx");
 
     int parentfd, childfd, optval;
     socklen_t clientlen;
@@ -321,6 +320,7 @@ memset(filetype, 0, sizeof(filetype));
             cerror(stream, method, "501", "Not Implemented", "Tiny does not implement this method");
         }
         
+dzin_free_onnx_matrix();
         fclose(stream);
     }
     return 0;

@@ -8,13 +8,20 @@
 #include "press_dzin.h"
 //#include "press.h"
 //#include "dzin_sip.h"
-#include "sip_mod.h"
+#include "dzin_sip_2a.h"
+//#include "sip_mod.h"
+//include "sip.h"
 #include "netstat.h"
 #include "dzin_term.h"
 #include "dzin_html.h"
 #include "dzin_fetch.h"
 void push_to_global_output(const char* line);
-
+/*
+#ifndef DZIN_IO_GLOBAL_OCEAN_DECLARED
+#define DZIN_IO_GLOBAL_OCEAN_DECLARED
+extern unsigned int global_binary_ocean_seed;
+#endif
+*/
 char* run_system_command(const char* cmd) {
     char full_cmd[2048];
     snprintf(full_cmd, sizeof(full_cmd), 
@@ -33,7 +40,7 @@ char* run_system_command(const char* cmd) {
         return NULL;
     }
 
-    char chunk[1024];
+    char chunk[4024];
     size_t bytes_read;
 
     while ((bytes_read = fread(chunk, 1, sizeof(chunk), fp)) > 0) {
@@ -360,7 +367,7 @@ if (strncmp(raw_input, "press ", 6) == 0 || strcmp(raw_input, "press") == 0) {
         }
         pthread_mutex_unlock(&ui_mutex);
 
-        sip_main(argc_sip, argv_sip);
+        sip_main_2(argc_sip, argv_sip);
 
         pthread_mutex_lock(&ui_mutex);
         if (global_output_count < MAX_LINES) {
@@ -369,7 +376,7 @@ if (strncmp(raw_input, "press ", 6) == 0 || strcmp(raw_input, "press") == 0) {
             for (int i = 0; i < MAX_LINES - 1; i++) {
                 snprintf(globalOutputLines[i], LINE_LEN, "%s", globalOutputLines[i + 1]);
             }
-            snprintf(globalOutputLines[MAX_LINES - 1], LINE_LEN, "[SIP] Zakonczono! Sprawdz index.html");
+            snprintf(globalOutputLines[MAX_LINES - 1], LINE_LEN, "[SIP] Zakonczono! Sprawdz sip.html");
         }
         pthread_mutex_unlock(&ui_mutex);
         return;
@@ -416,10 +423,15 @@ if (strcmp(raw_input, "netstat") == 0) {
 
     // 6. Pomoc (-h)
     if (strcmp(raw_input, "-h") == 0) {
-        pthread_mutex_lock(&ui_mutex);
+      //  pthread_mutex_lock(&ui_mutex);
         global_output_count = 0;
-        snprintf(globalOutputLines[global_output_count++], LINE_LEN, "Komendy: fetch <URL>, server [port], press <url>, sip, netstat");
-        pthread_mutex_unlock(&ui_mutex);
+ /*       snprintf(globalOutputLines[global_output_count++], LINE_LEN,*/
+        push_to_global_output( "Komendy: fetch <URL> wyciagnij linki z strony, \n"); push_to_global_output("server [port] =>>>uruchom 127.0.0.1:8080 server na porcie 8080 (podaj port) w przegladarce,");  push_to_global_output("      ~   =>>>tylda uruchom terminos emulator z CS 1.6\n");
+        push_to_global_output("press <url> =>>>run scaner bug na stronie podaj strone i zapisz do succes.html\n");
+        push_to_global_output("sip =>>>toolkid 2016© \n");
+        push_to_global_output("netstat =>>>zapisz ip podpiete pod urzadzenie w pliku netstat.html\n");
+        push_to_global_output(" term ping <ip>zaczep harpun o adres strone ip,\n"); push_to_global_output("term <cmd> =>>> ls, pwd date /system/bin cmd");
+     //   pthread_mutex_unlock(&ui_mutex);
         return;
     }
 

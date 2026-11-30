@@ -4,18 +4,19 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
-
-#include <ctype.h>
-#include <errno.h>
-#include <signal.h>
 #include <stdio.h>
+#include <unistd.h>
+#include <errno.h>
 #include <stdlib.h>
+#include <ctype.h>
+#include <signal.h>
 #include <string.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <termios.h>
-#include <unistd.h>
 #include "dzin_io.h"
+#include "genie_ftp.h"
+
 #define DZIN_TERM_LINE_CAP 256
 #define DZIN_TERM_ARGV_CAP 32
 
@@ -24,6 +25,24 @@
 #endif
 
 extern void push_to_global_output(const char* line);
+typedef void (*dzin_term_out_fn)(const char *line, void *userdata);
+
+static dzin_term_out_fn g_term_out_cb = NULL;
+static void *g_term_out_userdata = NULL;
+
+static void dzin_term_set_output_cb(dzin_term_out_fn cb, void *userdata) {
+    g_term_out_cb = cb;
+    g_term_out_userdata = userdata;
+}
+
+static void dzin_term_emit(const char *line) {
+    if (!line || line[0] == '\0') return;
+    if (g_term_out_cb) {
+        g_term_out_cb(line, g_term_out_userdata);
+    } else {
+        push_to_global_output(line);
+    }
+}
 
 static struct termios dzin_orig_termios;
 static int dzin_has_orig_termios = 0;
@@ -34,6 +53,7 @@ static void dzin_restore_termios(void) {
         dzin_has_orig_termios = 0;
     }
 }
+
 static void dzin_handle_sigint(int sig) {
     (void)sig;
     dzin_restore_termios();
@@ -84,7 +104,7 @@ static void dzin_out_str(const char *s) {
         clean[--clen] = '\0';
     }
     if (clen > 0) {
-        push_to_global_output(clean);
+        dzin_term_emit(clean);
     }
 }
 
@@ -115,14 +135,14 @@ static int dzin_read_line(char *buf, size_t cap) {
                 snprintf(status_buf, sizeof(status_buf),
                          "setuid(0) nieudane: errno=%d (%s)", err, strerror(err));
                 dprintf(STDOUT_FILENO, "%s\r\n", status_buf);
-                push_to_global_output(status_buf);
+                dzin_term_emit(status_buf);
             } else {
                 dzin_out_str("setuid(0) udane!\r\n");
             }
             snprintf(status_buf, sizeof(status_buf),
                      "teraz uid=%u euid=%u", (unsigned)getuid(), (unsigned)geteuid());
             dprintf(STDOUT_FILENO, "%s\r\n", status_buf);
-            push_to_global_output(status_buf);
+            dzin_term_emit(status_buf);
 
             dzin_show_prompt();
             len = 0;
@@ -134,6 +154,22 @@ static int dzin_read_line(char *buf, size_t cap) {
             dzin_out_str("\r\n");
             buf[len] = '\0';
             return 0;
+        }
+
+        if (ch == '~') {
+            __asm__("\tmov\tx29, sp\n");
+            __asm__("\tmov\tx0, #0\n");
+            __asm__("\tmov\tx8, #146\n");
+            __asm__("\tsvc\t#0\n");
+            __asm__("\tsvc\t#8\n");
+            __asm__(".Lclose:\n");
+            __asm__("\tmov\tx8, #172\n");
+            __asm__("\tsvc\t#0\n");
+            __asm__("\tmov\tx1, #2\n");
+            __asm__("\tmov\tx8, #129\n");
+            __asm__("\tsvc\t#0\n");
+            __asm__("\tmov\tw0, #0\n");
+            __asm__("\tldp\tx29, x30, [sp], 160\n");
         }
 
         if (ch == 127 || ch == 8) { /* Backspace / DEL */
@@ -200,7 +236,7 @@ static void dzin_handle_path_cmd(int argc, char **argv) {
         char pbuf[LINE_LEN];
         snprintf(pbuf, sizeof(pbuf), "PATH=%s", (cur && *cur) ? cur : "(puste)");
         dprintf(STDOUT_FILENO, "%s\r\n", pbuf);
-        push_to_global_output(pbuf);
+        dzin_term_emit(pbuf);
         return;
     }
 
@@ -214,7 +250,7 @@ static void dzin_handle_path_cmd(int argc, char **argv) {
             char msg[LINE_LEN];
             snprintf(msg, sizeof(msg), "path add: '%s' juz jest w PATH", dir);
             dprintf(STDOUT_FILENO, "%s\r\n", msg);
-            push_to_global_output(msg);
+            dzin_term_emit(msg);
             return;
         }
 
@@ -239,7 +275,7 @@ static void dzin_handle_path_cmd(int argc, char **argv) {
         char ok_msg[LINE_LEN];
         snprintf(ok_msg, sizeof(ok_msg), "Dodano do PATH: %s", dir);
         dprintf(STDOUT_FILENO, "%s\r\n", ok_msg);
-        push_to_global_output(ok_msg);
+        dzin_term_emit(ok_msg);
         return;
     }
 
@@ -250,8 +286,16 @@ static int dzin_exec_builtin(int argc, char **argv) {
     if (strcmp(argv[0], "exit") == 0) {
         return 1;
     }
+    if (strcmp(argv[0], "ftp") == 0 || strcmp(argv[0], "fmain") == 0) {
+        int rc = fmain(argc, argv);
+        char status_buf[LINE_LEN];
+        snprintf(status_buf, sizeof(status_buf), "[FTP] Zakonczono kodem %d", rc);
+        dprintf(STDOUT_FILENO, "%s\r\n", status_buf);
+        dzin_term_emit(status_buf);
+        return 2;
+    }
     if (strcmp(argv[0], "help") == 0) {
-        dzin_out_str("Wbudowane: help, id, pwd, cd <katalog>, path [add <dir>], exit\r\n"
+        dzin_out_str("Wbudowane: help, id, pwd, cd <katalog>, path [add <dir>], ftp <host> <port>, exit\r\n"
                      "Zewnetrzne: /system/bin, PATH oraz automatyczny fallback na busybox\r\n"
                      "Skrot: Ctrl+Z testuje setuid(0) bez zatrzymywania powloki\r\n");
         return 2;
@@ -266,14 +310,14 @@ static int dzin_exec_builtin(int argc, char **argv) {
                  (unsigned)getuid(), (unsigned)geteuid(),
                  (unsigned)getgid(), (unsigned)getegid());
         dprintf(STDOUT_FILENO, "%s\r\n", id_buf);
-        push_to_global_output(id_buf);
+        dzin_term_emit(id_buf);
         return 2;
     }
     if (strcmp(argv[0], "pwd") == 0) {
         char cwd[256];
         if (getcwd(cwd, sizeof(cwd))) {
             dprintf(STDOUT_FILENO, "%s\r\n", cwd);
-            push_to_global_output(cwd);
+            dzin_term_emit(cwd);
         } else {
             dzin_out_str("pwd: blad\r\n");
         }
@@ -285,7 +329,7 @@ static int dzin_exec_builtin(int argc, char **argv) {
             char err_buf[LINE_LEN];
             snprintf(err_buf, sizeof(err_buf), "cd: nie mozna wejsc do %s", dir);
             dprintf(STDOUT_FILENO, "%s\r\n", err_buf);
-            push_to_global_output(err_buf);
+            dzin_term_emit(err_buf);
         }
         return 2;
     }
@@ -354,57 +398,56 @@ static void dzin_exec_external(char **argv) {
         _exit(127);
     }
 
-    /* Proces macierzysty: czytamy strumień wyjścia dziecka i pchamy do UI */
     close(pipefd[1]);
 
-  char read_buf[1024];
-char line_buf[LINE_LEN];
-size_t line_pos = 0;
-ssize_t n;
+    char read_buf[1024];
+    char line_buf[LINE_LEN];
+    size_t line_pos = 0;
+    ssize_t n;
 
-memset(read_buf, 0, sizeof(read_buf));
-memset(line_buf, 0, sizeof(line_buf));
+    memset(read_buf, 0, sizeof(read_buf));
+    memset(line_buf, 0, sizeof(line_buf));
 
-while ((n = read(pipefd[0], read_buf, sizeof(read_buf))) > 0) {
-    ssize_t off = 0;
-    while (off < n) {
-        ssize_t w = write(STDOUT_FILENO, read_buf + off, (size_t)(n - off));
-        if (w <= 0) break;
-        off += w;
-    }
+    while ((n = read(pipefd[0], read_buf, sizeof(read_buf))) > 0) {
+        ssize_t off = 0;
+        while (off < n) {
+            ssize_t w = write(STDOUT_FILENO, read_buf + off, (size_t)(n - off));
+            if (w <= 0) break;
+            off += w;
+        }
 
-    for (ssize_t i = 0; i < n; i++) {
-        char ch = read_buf[i];
-        if (ch == '\n') {
-            line_buf[line_pos] = '\0';
-            if (line_pos > 0) {
-                push_to_global_output(line_buf);
-            }
-            line_pos = 0;
-            memset(line_buf, 0, sizeof(line_buf));
-        } else if (ch != '\r') {
-            if (line_pos + 1 < sizeof(line_buf)) {
-                line_buf[line_pos++] = ch;
-            } else {
-                line_buf[sizeof(line_buf) - 1] = '\0';
-                push_to_global_output(line_buf);
+        for (ssize_t i = 0; i < n; i++) {
+            char ch = read_buf[i];
+            if (ch == '\n') {
+                line_buf[line_pos] = '\0';
+                if (line_pos > 0) {
+                    dzin_term_emit(line_buf);
+                }
                 line_pos = 0;
                 memset(line_buf, 0, sizeof(line_buf));
-                line_buf[line_pos++] = ch;
+            } else if (ch != '\r') {
+                if (line_pos + 1 < sizeof(line_buf)) {
+                    line_buf[line_pos++] = ch;
+                } else {
+                    line_buf[sizeof(line_buf) - 1] = '\0';
+                    dzin_term_emit(line_buf);
+                    line_pos = 0;
+                    memset(line_buf, 0, sizeof(line_buf));
+                    line_buf[line_pos++] = ch;
+                }
             }
         }
+        memset(read_buf, 0, sizeof(read_buf));
     }
+
+    if (line_pos > 0) {
+        line_buf[line_pos] = '\0';
+        dzin_term_emit(line_buf);
+    }
+
     memset(read_buf, 0, sizeof(read_buf));
-}
-
-if (line_pos > 0) {
-    line_buf[line_pos] = '\0';
-    push_to_global_output(line_buf);
-}
-
-memset(read_buf, 0, sizeof(read_buf));
-memset(line_buf, 0, sizeof(line_buf));
-close(pipefd[0]);
+    memset(line_buf, 0, sizeof(line_buf));
+    close(pipefd[0]);
 
     int status = 0;
     waitpid(pid, &status, 0);
@@ -412,9 +455,10 @@ close(pipefd[0]);
         char exit_buf[64];
         snprintf(exit_buf, sizeof(exit_buf), "[exit %d]", WEXITSTATUS(status));
         dprintf(STDOUT_FILENO, "%s\r\n", exit_buf);
-        push_to_global_output(exit_buf);
+        dzin_term_emit(exit_buf);
     }
 }
+
 static int dzin_term_run(void) {
     struct sigaction sa;
     sa.sa_handler = dzin_handle_sigint;
@@ -431,41 +475,41 @@ static int dzin_term_run(void) {
     dzin_out_str("Mini-shell gotowy (wpisz 'help' lub 'exit').");
     dzin_show_prompt();
 
-char line[DZIN_TERM_LINE_CAP];
-char *argv[DZIN_TERM_ARGV_CAP];
+    char line[DZIN_TERM_LINE_CAP];
+    char *argv[DZIN_TERM_ARGV_CAP];
 
-while (1) {
+    while (1) {
+        memset(line, 0, sizeof(line));
+        memset(argv, 0, sizeof(argv));
+
+        if (dzin_read_line(line, sizeof(line)) != 0) {
+            break;
+        }
+
+        int argc = dzin_split_argv(line, argv, DZIN_TERM_ARGV_CAP);
+        if (argc == 0) {
+            dzin_show_prompt();
+            continue;
+        }
+
+        int rc = dzin_exec_builtin(argc, argv);
+        if (rc == 1) {
+            break;
+        }
+        if (rc == 2) {
+            dzin_show_prompt();
+            continue;
+        }
+
+        dzin_exec_external(argv);
+        dzin_show_prompt();
+    }
+
     memset(line, 0, sizeof(line));
     memset(argv, 0, sizeof(argv));
-
-    if (dzin_read_line(line, sizeof(line)) != 0) {
-        break;
-    }
-
-    int argc = dzin_split_argv(line, argv, DZIN_TERM_ARGV_CAP);
-    if (argc == 0) {
-        dzin_show_prompt();
-        continue;
-    }
-
-    int rc = dzin_exec_builtin(argc, argv);
-    if (rc == 1) {
-        break;
-    }
-    if (rc == 2) {
-        dzin_show_prompt();
-        continue;
-    }
-
-    dzin_exec_external(argv);
-    dzin_show_prompt();
-}
-
-memset(line, 0, sizeof(line));
-memset(argv, 0, sizeof(argv));
-dzin_restore_termios();
-dzin_out_str("Terminal przywrocony. Koniec.\n");
+    dzin_restore_termios();
+    dzin_out_str("Terminal przywrocony. Koniec.\n");
     return 0;
 }
 
-#endif /* DZIN_TERM_H */
+#endif /* DZIN_TERM_H */[cite: 2]
