@@ -6,7 +6,7 @@
 #include "dzin_core.h"
 #include "serverc.h"
 #include "press.h"
-#include "dzin_sip.h"
+#include "sip.h"
 //#include "sip_mod.h"
 #include "dzin_netstat.h"
 #include "dzin_term.h"

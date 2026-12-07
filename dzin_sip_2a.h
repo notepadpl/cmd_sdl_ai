@@ -528,4 +528,4 @@ memset(buffer, 0, sizeof(buffer));
     return 0;
 }
 
-#endif /* SIP_MOD_H */
+#endif /*DZIN_SIP_2A.H*/

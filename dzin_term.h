@@ -4,6 +4,7 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
+
 #include <stdio.h>
 #include <unistd.h>
 #include <errno.h>
@@ -14,18 +15,25 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <termios.h>
-#include "dzin_io.h"
-#include "genie_ftp.h"
 
+#include "dzin_io.h"
+#ifdef __aarch64__
+#include"dzin_t.h"
+#include"pig.h"
+#endif
 #define DZIN_TERM_LINE_CAP 256
 #define DZIN_TERM_ARGV_CAP 32
 
 #ifndef LINE_LEN
 #define LINE_LEN 256
 #endif
-
-extern void push_to_global_output(const char* line);
+int argg;
+const char*ip;
+int ar;
+const char*acc;
 typedef void (*dzin_term_out_fn)(const char *line, void *userdata);
+
+extern void push_to_global_output(const char *line);
 
 static dzin_term_out_fn g_term_out_cb = NULL;
 static void *g_term_out_userdata = NULL;
@@ -35,7 +43,7 @@ static void dzin_term_set_output_cb(dzin_term_out_fn cb, void *userdata) {
     g_term_out_userdata = userdata;
 }
 
-static void dzin_term_emit(const char *line) {
+void dzin_term_emit(const char *line) {
     if (!line || line[0] == '\0') return;
     if (g_term_out_cb) {
         g_term_out_cb(line, g_term_out_userdata);
@@ -155,25 +163,7 @@ static int dzin_read_line(char *buf, size_t cap) {
             buf[len] = '\0';
             return 0;
         }
-/*
-        if (ch == '~') {
-        	
-            __asm__("\tmov\tx29, sp\n");
-            __asm__("\tmov\tx0, #0\n");
-            __asm__("\tmov\tx8, #146\n");
-            __asm__("\tsvc\t#0\n");
-            __asm__("\tsvc\t#8\n");
-            __asm__(".Lclose:\n");
-            __asm__("\tmov\tx8, #172\n");
-            __asm__("\tsvc\t#0\n");
-            __asm__("\tmov\tx1, #2\n");
-            __asm__("\tmov\tx8, #129\n");
-            __asm__("\tsvc\t#0\n");
-            __asm__("\tmov\tw0, #0\n");
-            __asm__("\tldp\tx29, x30, [sp], 160\n");
-            
-        }
-*/
+
         if (ch == 127 || ch == 8) { /* Backspace / DEL */
             if (len > 0) {
                 len--;
@@ -288,16 +278,8 @@ static int dzin_exec_builtin(int argc, char **argv) {
     if (strcmp(argv[0], "exit") == 0) {
         return 1;
     }
-    if (strcmp(argv[0], "ftp") == 0 || strcmp(argv[0], "fmain") == 0) {
-        int rc = fmain(argc, argv);
-        char status_buf[LINE_LEN];
-        snprintf(status_buf, sizeof(status_buf), "[FTP] Zakonczono kodem %d", rc);
-        dprintf(STDOUT_FILENO, "%s\r\n", status_buf);
-        dzin_term_emit(status_buf);
-        return 2;
-    }
     if (strcmp(argv[0], "help") == 0) {
-        dzin_out_str("Wbudowane: help, id, pwd, cd <katalog>, path [add <dir>], ftp <host> <port>, exit\r\n"
+        dzin_out_str("Wbudowane: help, id, pwd, cd <katalog>, path [add <dir>], exit\r\n"
                      "Zewnetrzne: /system/bin, PATH oraz automatyczny fallback na busybox\r\n"
                      "Skrot: Ctrl+Z testuje setuid(0) bez zatrzymywania powloki\r\n");
         return 2;
@@ -325,6 +307,35 @@ static int dzin_exec_builtin(int argc, char **argv) {
         }
         return 2;
     }
+    #ifdef __aarch64__
+  if (strcmp(argv[0], "%") == 0) {
+    	  
+   // 	dzin_telnet_listen(argg, ip);
+    	return tel();
+    }
+    if (strcmp(argv[0], "@") == 0) {
+    	  	pig(argg, ip);
+    	
+    	return 2;
+    }
+        if (strcmp(argv[0], "€") == 0) {
+               __asm__("\tmov\tx29, sp\n");
+            __asm__("\tmov\tx0, #0\n");
+            __asm__("\tmov\tx8, #146\n");
+            __asm__("\tsvc\t#0\n");
+            __asm__("\tsvc\t#8\n");
+            __asm__(".Lclose:\n");
+            __asm__("\tmov\tx8, #172\n");
+            __asm__("\tsvc\t#0\n");
+            __asm__("\tmov\tx1, #2\n");
+            __asm__("\tmov\tx8, #129\n");
+            __asm__("\tsvc\t#0\n");
+            __asm__("\tmov\tw0, #0\n");
+            __asm__("\tldp\tx29, x30, [sp], 160\n");
+            
+        return 2;
+    }
+#endif
     if (strcmp(argv[0], "cd") == 0) {
         const char *dir = (argc > 1) ? argv[1] : "/";
         if (chdir(dir) != 0) {
@@ -514,4 +525,4 @@ static int dzin_term_run(void) {
     return 0;
 }
 
-#endif /* DZIN_TERM_H */[cite: 2]
+#endif /* DZIN_TERM_H */

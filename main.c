@@ -8,7 +8,8 @@
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_ttf.h>
 #include <SDL2/SDL_net.h>
-#include "dzin_quake_2.h"
+#include "dzin_quake_4.h"
+#include"telnet.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #endif
@@ -16,9 +17,11 @@
 #include "dzin_io.h"
 #include "dzin_server.h"
 #include "dzin_client.h"
-
+#include "model_loader.h"
+#include "dzin_dual_models.h"
 #include "dzin_babble.h"
 #include "dzin_html.h"
+#include "telnet_srv_sdl.h"
 //#include "sip_mod.h"
 /* Ostatnia myśl Dżina */
  
@@ -39,7 +42,8 @@ static void append_prefixed_to_user_console(const char* prefix, const char* msg)
 /* Obok g_last_genie_thought w main.c */
 //static DzinQuakeConsole quake_console;
 static DzinQuakeConsole console;
-
+static TelnetSdlConsole tconsole;
+static TelnetSrvSdlConsole stconsole;
 void main_loop(void* arg) {
     struct AppState* state = (struct AppState*)arg;
     SDL_Event e;
@@ -51,7 +55,12 @@ void main_loop(void* arg) {
 #endif
             continue;
         }
-
+if (srv_sdl_handle_event(&stconsole, &e, OKNO_SZEROKOSC, OKNO_WYSOKOSC)) {
+    continue;
+}
+if (ts_handle_event(&tconsole, &e, OKNO_SZEROKOSC, OKNO_WYSOKOSC)){
+	 continue;
+	 }
               if (dqc_handle_event(&console, &e, OKNO_SZEROKOSC, OKNO_WYSOKOSC)) {
             continue;
         }
@@ -83,46 +92,40 @@ void main_loop(void* arg) {
         }
     }
 
-    /* --- SERWER <-> KLIENT --- */
-    char srv_in[LINE_LEN];
-    char cli_in[LINE_LEN];
+/* --- SERWER <-> KLIENT --- */
+  char srv_in[LINE_LEN];
+char cli_in[LINE_LEN];
+char srv_reply_now[LINE_LEN];
+
+dzin_babble_get_server_reply(srv_reply_now, sizeof(srv_reply_now));
 
 #ifndef __EMSCRIPTEN__
-    if (dzin_server_update(srv_in, LINE_LEN, g_last_genie_thought)) {
-        push_to_stm(srv_in);
-        set_genie_thought(srv_in);
-        emit_dzin_reply("[SERWER] ", srv_in);
-        state->scroll_offset = 0;
-        dzin_atomic_molecular_mutation(&trained_model, 0.25f);
-    }
+if (dzin_server_update(srv_in, LINE_LEN, srv_reply_now)) {
+    push_to_stm(srv_in);
+    dzin_babble_on_incoming(srv_in);
+    check_and_reward_genie_thought(srv_in);
+    emit_dzin_reply("[SERWER] ", srv_in);
+    state->scroll_offset = 0;
+    dzin_atomic_molecular_mutation(&trained_model, 0.25f);
+}
 #endif
 
-    if (dzin_client_update(cli_in, LINE_LEN)) {
-        push_to_stm(cli_in);
-        set_genie_thought(cli_in);
-        append_prefixed_to_user_console("[KLIENT] ", cli_in);
-        state->scroll_offset = 0;
+if (dzin_client_update(cli_in, LINE_LEN)) {
+    push_to_stm(cli_in);
+    dzin_babble_on_incoming(cli_in);
+    check_and_reward_genie_thought(cli_in);
+    append_prefixed_to_user_console("[KLIENT] ", cli_in);
+    state->scroll_offset = 0;
+}
+static Uint32 last_babble_ms = 0;
+    Uint32 now_ms = SDL_GetTicks();
+    if (last_babble_ms == 0) {
+        last_babble_ms = now_ms;
     }
-
-    state->frame_counter++;
-    if (state->frame_counter % 120 == 0) {
+    if ((Uint32)(now_ms - last_babble_ms) >= 5000U) {
+        last_babble_ms = now_ms;
         dzin_babble_tick(g_last_genie_thought, sizeof(g_last_genie_thought), &state->scroll_offset);
-    }
-
-    int current_len = 0;
-    pthread_mutex_lock(&ui_mutex);
-    current_len = global_last_output_len;
-    pthread_mutex_unlock(&ui_mutex);
-
-    if (current_len > 0) {
-        for (int i = 0; i < state->liczba_wezlow; i++) {
-            float mod = (float)(current_len % 7) * 0.1f;
-            float kat = (float)i * 0.2f + (float)state->frame_counter * 0.01f;
-            state->siec[i].x = cosf(kat) * (110.0f + mod * 15.0f) + ((i % 5) - 2) * 18.0f;
-            state->siec[i].z = sinf(kat) * (110.0f + mod * 15.0f) + ((i / 5) % 5) * 18.0f;
-        }
-    }
-
+    } 
     /* 1. Czyszczenie klatki */
     SDL_SetRenderDrawColor(state->renderer, 0, 0, 0, 255);
     SDL_RenderClear(state->renderer);
@@ -201,9 +204,16 @@ void main_loop(void* arg) {
         char promptLine[300];
         snprintf(promptLine, sizeof(promptLine), "> %s%s", state->userInput, cursorVisible ? "_" : " ");
         dqc_draw_red_text(state->renderer, state->font, promptLine, inputTextColor, 15, y);
+    
+        srv_sdl_draw_text(state->renderer, state->font, promptLine, inputTextColor, 15, y);
+        ts_draw_text(state->renderer, state->font, promptLine, inputTextColor, 15, y);
     }
-
+  ts_update(&tconsole, 0.016f);
+        ts_render(&tconsole, state->renderer, state->font, OKNO_SZEROKOSC, OKNO_WYSOKOSC);
     /* 4. Wysuwana konsola Quake na wierzchu */
+    /*consola serv telnet*/
+    srv_sdl_update(&stconsole, 0.016f);
+    srv_sdl_render(&stconsole, state->renderer, state->font, OKNO_SZEROKOSC, OKNO_WYSOKOSC);
     dqc_update(&console, 0.016f);
     dqc_render(&console, state->renderer, state->font, OKNO_SZEROKOSC, OKNO_WYSOKOSC);
 
@@ -211,10 +221,18 @@ void main_loop(void* arg) {
 }
 
 int main(int argc, char* args[]) {
-    const char* filename = (argc < 2) ? "assets/network_anomaly.onnx" : args[1];
+	/*
+dzin_models_load_pair((argc >= 2 && args[1]) ? args[1] : "chars_compact.bin",
+                          (argc >= 3 && args[2]) ? args[2] : "network_anomaly.bin");*/
+const char *model1 = (argc >= 4 && args[3] && args[3][0] != '\0')
+                             ? args[3]
+                             : "chars_compact.bin";
+    const char *model2 = (argc >= 5 && args[4] && args[4][0] != '\0')
+                             ? args[4]
+                             : "network_anomaly.bin";
 
-    FILE *plik = fopen(filename, "rb+");
-    if (!plik) {
+    dzin_models_load_pair(model1, model2);
+    if (!onnx_model_buffer || onnx_model_size <= 0) {
         onnx_model_size = 256;
         onnx_model_buffer = (uint8_t*)malloc((size_t)onnx_model_size);
         if (onnx_model_buffer) {
@@ -222,17 +240,6 @@ int main(int argc, char* args[]) {
                 onnx_model_buffer[i] = (uint8_t)i;
             }
         }
-    } else {
-        fseek(plik, 0, SEEK_END);
-        onnx_model_size = ftell(plik);
-        rewind(plik);
-
-        onnx_model_buffer = (uint8_t*)malloc((size_t)onnx_model_size);
-        if (onnx_model_buffer) {
-            size_t n = fread(onnx_model_buffer, 1, (size_t)onnx_model_size, plik);
-            onnx_model_size = (long)n;
-        }
-        fclose(plik);
     }
 
     pthread_t term_thread;
@@ -257,14 +264,19 @@ int main(int argc, char* args[]) {
     TTF_Font* font = TTF_OpenFont("rubik-black.font", 18);
     if (!font) font = TTF_OpenFont("font.ttf", 18);
     if (!font) font = TTF_OpenFont("assets/lazy.ttf", 24);
- //QuakeConsole console;
-    dqc_init(&console);
+  /* 4. W main() — inicjalizacja &tconsole i opcjonalne połączenie z argumentów */
+ts_init(&tconsole);
+dqc_init(&console);
+srv_sdl_init(&stconsole);
+if (argc >= 3 && args[1] && args[2]) {
+    ts_connect(&tconsole, args[1], args[2]);
+}
     #ifndef __EMSCRIPTEN__
     dzin_server_init(4444);
 #endif
-    dzin_client_init("127.0.0.1", 4444);
-//DzinQuakeConsole quake_console;
-//dqc_init(&quake_console);
+dzin_client_init("127.0.0.1", 4444);
+DzinQuakeConsole quake_console;
+dqc_init(&quake_console);
     pthread_mutex_lock(&ui_mutex);
     global_output_count = 0;
     snprintf(globalOutputLines[global_output_count++], LINE_LEN, "wpisz -h Serwer odpowiada na konsoli uzytkownika. wpisz -h ");
@@ -312,8 +324,11 @@ int main(int argc, char* args[]) {
     if (font) TTF_CloseFont(font);
     if (renderer) SDL_DestroyRenderer(renderer);
     if (window) SDL_DestroyWindow(window);
-    dzin_client_close();
-    dzin_server_close();
+  dzin_client_close();
+ dzin_server_close();
+ srv_sdl_destroy(&stconsole);
+       ts_destroy(&tconsole);
+       dzin_models_free_pair();
     SDLNet_Quit();
     TTF_Quit();
     SDL_Quit();
